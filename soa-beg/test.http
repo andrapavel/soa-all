@@ -1,0 +1,57 @@
+### Login (JWT). Demo users: user/user123 (USER), admin/admin123 (USER, ADMIN)
+# @name login
+POST http://127.0.0.1:8765/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "user",
+  "password": "user123"
+}
+
+### GET All Stores Request (public)
+GET http://127.0.0.1:8765/api/store
+
+### GET Store Inventory Request (public)
+GET http://127.0.0.1:8765/api/store/store001/inventory
+
+### GET Orders (own orders; admin sees all)
+GET http://127.0.0.1:8765/api/order
+Authorization: Bearer {{login.response.body.token}}
+
+### GET Orders without a token -> 401
+GET http://127.0.0.1:8765/api/order
+
+### POST Save Order Request -> publishes to Kafka (email) and RabbitMQ (SSE notification)
+POST http://127.0.0.1:8765/api/order
+Authorization: Bearer {{login.response.body.token}}
+Content-Type: application/json
+
+{
+  "name": "Test1",
+  "deliveryAddress": "Addr1",
+  "phoneNumber": "0123-456-7890",
+  "price": 800.0,
+  "emailAddress": "test@yahoo.com",
+  "items": [
+    {
+      "name": "Sneaker 5",
+      "price": 400
+    },
+    {
+      "name": "Sneaker 8",
+      "price": 400
+    }
+  ]
+}
+
+### Server-sent notifications stream (keep open, then place an order)
+GET http://127.0.0.1:8765/api/notifications/stream?access_token={{login.response.body.token}}
+Accept: text/event-stream
+
+### FaaS: computeSum Cloud Function (Firebase emulator)
+POST http://127.0.0.1:5001/demo-soa/us-central1/computeSum
+Content-Type: application/json
+
+{
+  "numbers": [180, 110, 200]
+}

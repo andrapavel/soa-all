@@ -1,0 +1,5 @@
+.refact/
+.idea/
+.vscode/
+.env
+soa-feg/Cloud Functions Tutorial.pdf

@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: gateway-server
+
+info:
+  component: Edge Server
+
+# Routes are defined in CustomerConfiguration (/api/store/**, /api/order/**, /api/notifications/**)
+# Security (JWT) is defined in SecurityConfig. Demo users/secret can be overridden with environment variables.
+app:
+  security:
+    # HS256 key, must be >= 32 bytes. All gateway replicas must share the same value.
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
+    token-ttl-minutes: ${JWT_TTL_MINUTES:120}
+    users:
+      - username: ${DEMO_USER_NAME:user}
+        password: ${DEMO_USER_PASSWORD:user123}
+        roles: USER
+      - username: ${DEMO_ADMIN_NAME:admin}
+        password: ${DEMO_ADMIN_PASSWORD:admin123}
+        roles: USER,ADMIN
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+
+eureka:
+  client:
+    serviceUrl:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+    registerWithEureka: false
+
+server:
+  port: 8765
+
+logging:
+  level:
+    ROOT: INFO
+    org.springframework.web: DEBUG

@@ -1,0 +1,34 @@
+# Micro frontends (module federation) + FaaS emulator.
+# shell: http://localhost:4203 , remotes: 4204 (stores) / 4205 (orders) - the ports are part of the
+# module federation config (environment.prod.ts / webpack.config.prod.ts), so keep them.
+services:
+  app1-home:
+    build:
+      context: .
+      args:
+        APP: app1-home
+    ports:
+      - "4203:80"
+
+  app2-store:
+    build:
+      context: .
+      args:
+        APP: app2-store
+    ports:
+      - "4204:80"
+
+  app3-orders:
+    build:
+      context: .
+      args:
+        APP: app3-orders
+    ports:
+      - "4205:80"
+
+  # Function as a Service: Firebase Cloud Function computeSum in the Firebase emulator
+  faas:
+    build:
+      context: ./cloudFunctions
+    ports:
+      - "5001:5001"

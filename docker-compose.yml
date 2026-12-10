@@ -1,0 +1,4 @@
+# Whole system: docker compose up --build
+include:
+  - soa-beg/docker-compose.yml
+  - soa-feg/docker-compose.yml
