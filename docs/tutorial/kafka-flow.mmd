@@ -1,0 +1,21 @@
+flowchart LR
+  client["Browser / test.http"] -->|"POST /api/order<br/>(JWT)"| gw["nginx + gateway"]
+  gw --> os["<b>order-service</b><br/>producer<br/>KafkaTemplate"]
+  os -->|"save"| db[("MySQL")]
+  subgraph kafka["Kafka broker (KRaft)"]
+    direction TB
+    p0["partition 0"]
+    p1["partition 1"]
+    p2["partition 2"]
+  end
+  os -->|"send(order-events,<br/>key = orderId, JSON)"| kafka
+  kafka -->|"poll<br/>group = email-service"| es["<b>email-service</b><br/>consumer<br/>@KafkaListener"]
+  es -->|"SMTP"| mail["Mailpit<br/>inbox :8025"]
+  kafka -.->|"any new group<br/>(analytics, audit...)<br/>reads the same events"| other["future consumer"]
+
+  classDef svc fill:#1168bd,stroke:#0b4884,color:#fff
+  classDef infra fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef ext fill:#999,stroke:#6b6b6b,color:#fff,stroke-dasharray:5 5
+  class os,es svc
+  class db,mail,gw infra
+  class other ext

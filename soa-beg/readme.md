@@ -9,6 +9,9 @@ Architecture
 C4 (context, container, component) and UML (deployment, class, sequence) diagrams are in
 [docs/architecture.md](../docs/architecture.md).
 
+Tutorial: [Event Streaming for Microservices with Apache Kafka](../docs/tutorial-kafka-event-streaming.md)
+([PDF](../docs/tutorial-kafka-event-streaming.pdf)).
+
 ```mermaid
 flowchart LR
     subgraph Browser
