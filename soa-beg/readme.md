@@ -6,6 +6,9 @@ A sneaker shop built from Spring Boot microservices (`soa-beg`) and an Angular m
 Architecture
 ------------
 
+C4 (context, container, component) and UML (deployment, class, sequence) diagrams are in
+[docs/architecture.md](../docs/architecture.md).
+
 ```mermaid
 flowchart LR
     subgraph Browser

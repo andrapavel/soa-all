@@ -1,0 +1,98 @@
+@startuml deployment
+!pragma layout smetana
+title UML Deployment diagram - Sneaker Store (docker compose)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam nodeBackgroundColor #F8F8F8
+skinparam artifactBackgroundColor #FFFFFF
+skinparam databaseBackgroundColor #FFFFFF
+skinparam queueBackgroundColor #FFFFFF
+
+node "User computer" <<device>> as pc {
+  node "Web browser" <<executionEnvironment>> as browser {
+    artifact "app1-home shell\n+ loaded remotes" <<JavaScript bundle>> as spa
+  }
+}
+
+node "Docker host" <<device>> as host {
+
+  node "app1-home" <<container>> as c_app1 {
+    artifact "app1-home dist" <<Angular build>>
+  }
+  node "app2-store" <<container>> as c_app2 {
+    artifact "remoteStore.js" <<MF remote entry>>
+  }
+  node "app3-orders" <<container>> as c_app3 {
+    artifact "remoteOrders.js" <<MF remote entry>>
+  }
+  node "faas" <<container>> as c_faas {
+    node "Firebase emulator" <<executionEnvironment>> {
+      artifact "computeSum" <<function>>
+    }
+  }
+
+  node "load-balancer" <<container>> as c_lb {
+    artifact "nginx.conf" <<config>>
+  }
+
+  node "gateway-1 / gateway-2" <<container x2>> as c_gw {
+    node "JRE 21" <<executionEnvironment>> as jre_gw {
+      artifact "gateway-service.jar" <<jar>>
+    }
+  }
+  node "discovery" <<container>> as c_disc {
+    artifact "discovery-service.jar" <<jar>>
+  }
+  node "sneaker-store-service" <<container x2>> as c_store {
+    artifact "sneaker-store-service.jar" <<jar>>
+  }
+  node "order-service" <<container>> as c_order {
+    artifact "order-service.jar" <<jar>>
+  }
+  node "notification-service" <<container x2>> as c_notif {
+    artifact "notification-service.jar" <<jar>>
+  }
+  node "email-service" <<container>> as c_email {
+    artifact "email-service.jar" <<jar>>
+  }
+
+  node "mysql" <<container>> as c_mysql {
+    database "soa" <<schema>> as db
+  }
+  node "rabbitmq" <<container>> as c_rabbit {
+    queue "soa.notifications" <<fanout exchange>> as ex
+  }
+  node "kafka" <<container>> as c_kafka {
+    queue "order-events" <<topic>> as topic
+  }
+  node "mailpit" <<container>> as c_mail
+  node "zipkin" <<container>> as c_zipkin
+}
+
+pc -- c_app1 : <<HTTP>> :4203
+pc -- c_app2 : <<HTTP>> :4204
+pc -- c_app3 : <<HTTP>> :4205
+pc -- c_faas : <<HTTP>> :5001
+pc -- c_lb : <<HTTP, SSE>> :8765
+
+c_lb -- c_gw : <<HTTP>> round-robin
+c_gw -- c_disc : <<HTTP>> Eureka
+c_gw -- c_store : <<HTTP>> lb://
+c_gw -- c_order : <<HTTP>> lb://
+c_gw -- c_notif : <<HTTP, SSE>> lb://
+
+c_store -- c_mysql : <<JDBC>>
+c_order -- c_mysql : <<JDBC>>
+c_order -- c_rabbit : <<AMQP>>
+c_rabbit -- c_notif : <<AMQP>>
+c_order -- c_kafka : <<Kafka>>
+c_kafka -- c_email : <<Kafka>>
+c_email -- c_mail : <<SMTP>>
+c_order .. c_zipkin : <<HTTP>> traces
+
+note bottom of c_zipkin
+  Every Spring service sends traces to zipkin
+  and registers in discovery (not all lines drawn).
+end note
+@enduml
