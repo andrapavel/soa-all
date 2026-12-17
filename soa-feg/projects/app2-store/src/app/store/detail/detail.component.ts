@@ -13,7 +13,7 @@ export class StoreDetailComponent implements OnInit {
 
   store: SneakerStore;
   imageUrl = environment.moduleFederationUrl.app2 + 'assets/red-97.png';
-  bannerUrl = environment.moduleFederationUrl.app2 + 'assets/images/1-banner.jpg';
+  bannerUrl = environment.moduleFederationUrl.app2 + 'assets/sneaker-store.jpg';
 
   constructor(private route : ActivatedRoute, private service: DetailService) {
     this.route.params

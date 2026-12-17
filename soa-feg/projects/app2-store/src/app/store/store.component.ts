@@ -11,7 +11,7 @@ import { environment } from '../../environments/environment';
 export class StoreComponent implements OnInit {
   showItems = false;
   stores: SneakerStore[] = []
-  imageUrl = environment.moduleFederationUrl.app2 + 'assets/images/1-thumbnail.jpg';
+  imageUrl = environment.moduleFederationUrl.app2 + 'assets/sneaker-store.jpg';
 
   constructor(storeService: StoreService) {
     storeService.get_stores().subscribe(data => {
