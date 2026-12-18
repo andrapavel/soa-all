@@ -7,18 +7,10 @@ Event Streaming for Microservices with Apache Kafka
 1. The problem
 --------------
 
-When a customer places an order in the Sneaker Store, two things must happen: the order is saved, and the
-customer gets a confirmation email. The direct solution is for `order-service` to call an `email-service`
-REST endpoint. That creates three problems:
-
-- **Temporal coupling.** If the email service is down or slow, placing the order fails or waits.
-- **Knowledge coupling.** `order-service` has to know every service that cares about new orders. Adding an
-  "analytics" or "loyalty points" service means changing and redeploying `order-service`.
-- **Lost history.** A REST call is gone once it is answered. A service added next month can't see the orders
-  placed today.
-
-**Event streaming** solves all three. `order-service` only records the fact *"order X was placed"* in a
-durable, append-only log. Any number of services read that log at their own pace, now or later.
+When an order is placed, a confirmation email must be sent. If `order-service` calls `email-service` over
+REST, ordering fails when the email service is down, `order-service` must know every interested service, and
+services added later can't see past orders. With **event streaming**, `order-service` only records *"order X
+was placed"* in a durable, append-only log that any number of services read at their own pace.
 [Apache Kafka](https://kafka.apache.org/) is the most widely used platform for this.
 
 2. Kafka in five concepts
@@ -32,17 +24,16 @@ durable, append-only log. Any number of services read that log at their own pace
 | **Producer** | Appends events to a topic | `order-service` |
 | **Consumer group** | Consumers sharing a `group.id` split the partitions between them. Each group keeps its own **offset** (read position), so every group gets every event | `email-service` |
 
-The key difference from a classic message broker such as RabbitMQ is that **reading does not delete**. Events
-stay in the log for the retention period (7 days by default), so a new consumer group can replay them from the
-beginning.
+Unlike a classic broker such as RabbitMQ, **reading does not delete**: events stay for the retention period
+(7 days by default), so a new consumer group can replay them from the beginning.
 
 ![Kafka flow in the Sneaker Store](tutorial/kafka-flow.png)
 
 3. Running Kafka with Docker Compose
 ------------------------------------
 
-Since Kafka 3.3 you no longer need ZooKeeper: **KRaft mode** lets one container be both broker and controller.
-From [soa-beg/docker-compose.yml](https://github.com/andrapavel/soa-all/blob/main/soa-beg/docker-compose.yml):
+Since Kafka 3.3, **KRaft mode** removes ZooKeeper: one container is both broker and controller
+([soa-beg/docker-compose.yml](https://github.com/andrapavel/soa-all/blob/main/soa-beg/docker-compose.yml)):
 
 ```yaml
 kafka:
@@ -56,44 +47,19 @@ kafka:
     # ... node id, listener protocol map, replication factor 1 for the internal topics
 ```
 
-The part that usually causes trouble is the **listeners**. A client first connects to any address, then
-receives the *advertised* address and reconnects to it. Containers must be told `kafka:29092`, the Docker
-network name. A service started on the host, for example from the IDE, must be told `localhost:9092`. That's
-why there are two listeners, `PLAINTEXT` (internal) and `EXTERNAL`. The services choose one through
-`KAFKA_BOOTSTRAP_SERVERS=kafka:29092` in Compose, and default to `localhost:9092` otherwise.
+A client connects to any address, then reconnects to the *advertised* one. Containers must use `kafka:29092`
+(the Docker network name) and services started from the IDE `localhost:9092`, hence the two listeners.
+Services pick one through `KAFKA_BOOTSTRAP_SERVERS`, defaulting to `localhost:9092`.
 
 4. The producer: order-service
 ------------------------------
 
-Add `org.springframework.kafka:spring-kafka` to the `pom.xml`. Spring Boot then configures a `KafkaTemplate`
-from `application.yml`:
-
-```yaml
-spring:
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
-      properties:
-        max.block.ms: 5000   # don't block the HTTP request for 60 s if Kafka is down
-app:
-  kafka:
-    order-topic: order-events
-```
-
-The topic is declared as a bean. On startup, Spring's `KafkaAdmin` creates it if it doesn't exist
-([MessagingConfig.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/order-service/src/main/java/ro/ubb/soa/apavel/config/MessagingConfig.java)):
-
-```java
-@Bean
-public NewTopic orderEventsTopic(@Value("${app.kafka.order-topic}") String topic) {
-    return TopicBuilder.name(topic).partitions(3).replicas(1).build();
-}
-```
-
-The event is an immutable record. It's the public **contract** between producer and consumers, so it carries
-everything a consumer needs, and no consumer has to call back into `order-service`:
+With `spring-kafka` on the classpath, Spring Boot configures a `KafkaTemplate` from `spring.kafka.*` in
+`application.yml` (bootstrap servers, String serializers, and `max.block.ms: 5000` so a Kafka outage doesn't
+block the HTTP request for 60 s). A `NewTopic` bean, `TopicBuilder.name(topic).partitions(3).replicas(1)`, makes
+`KafkaAdmin` create the topic on startup
+([MessagingConfig.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/order-service/src/main/java/ro/ubb/soa/apavel/config/MessagingConfig.java)).
+The event is the public **contract** between producer and consumers, so it carries everything they need:
 
 ```java
 public record OrderPlacedEvent(String eventType, String orderId, String username,
@@ -104,76 +70,40 @@ public record OrderPlacedEvent(String eventType, String orderId, String username
 ```
 
 The order is published *after* it has been saved
-([OrderService.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/order-service/src/main/java/ro/ubb/soa/apavel/services/OrderService.java),
-[OrderEventPublisher.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/order-service/src/main/java/ro/ubb/soa/apavel/messaging/OrderEventPublisher.java)):
+([OrderEventPublisher.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/order-service/src/main/java/ro/ubb/soa/apavel/messaging/OrderEventPublisher.java)):
 
 ```java
-public void saveOrder(SneakerStoreOrder order) {
-    orderItemRepository.saveAll(order.getItems());
-    SneakerStoreOrder saved = orderRepository.save(order);
-    orderEventPublisher.publishOrderPlaced(saved);
-}
-
-// OrderEventPublisher
-String payload = objectMapper.writeValueAsString(toEvent(order));
-kafkaTemplate.send(orderTopic, order.getOrderId(), payload)      // topic, KEY, value
-        .whenComplete((result, ex) -> {
+kafkaTemplate.send(orderTopic, order.getOrderId(), objectMapper.writeValueAsString(toEvent(order)))
+        .whenComplete((result, ex) -> {             // topic, KEY, value
             if (ex != null) log.warn("Kafka: failed to publish order {}", order.getOrderId());
-            else            log.info("Kafka: published order {} to {}", order.getOrderId(), orderTopic);
         });
 ```
 
-Three design decisions:
-
-1. **`orderId` is the key.** All events about the same order go to the same partition, so they're read in
-   order. Different orders are spread over the 3 partitions and can be processed in parallel.
-2. **`send` is asynchronous.** It returns a `CompletableFuture`, and the HTTP response doesn't wait for the
-   broker to confirm.
-3. **A Kafka outage doesn't fail the order.** The order is already stored, so the error is only logged.
+Keying by `orderId` keeps all events of an order in one partition, in order, while different orders are
+processed in parallel. `send` is asynchronous, and a Kafka outage only logs an error, since the order is
+already stored.
 
 5. The consumer: email-service
 ------------------------------
 
-`email-service` has no REST API at all (`spring.main.web-application-type: none`). It's a pure event
-consumer:
-
-```yaml
-spring:
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    consumer:
-      group-id: email-service
-      auto-offset-reset: earliest     # a brand-new group starts from the oldest event
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-```
-
-From [EmailKafkaConsumer.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/email-service/src/main/java/ro/ubb/soa/apavel/service/EmailKafkaConsumer.java):
+`email-service` has no REST API. It's a pure consumer in group `email-service`, with
+`auto-offset-reset: earliest` so a brand-new group starts from the oldest event
+([EmailKafkaConsumer.java](https://github.com/andrapavel/soa-all/blob/main/soa-beg/email-service/src/main/java/ro/ubb/soa/apavel/service/EmailKafkaConsumer.java)):
 
 ```java
 @KafkaListener(topics = "${app.kafka.order-topic}", groupId = "email-service")
 public void listen(String payload) {
-    OrderPlacedEvent order;
-    try {
-        order = objectMapper.readValue(payload, OrderPlacedEvent.class);
-    } catch (Exception e) {
-        log.error("Skipping malformed order event: {}", payload, e);
-        return;                                   // don't block the partition with a "poison pill"
-    }
-    String text = "Hi " + order.customerName() + ",\n\nThank you for your order! ...";
+    OrderPlacedEvent order = objectMapper.readValue(payload, OrderPlacedEvent.class); // try/catch omitted
     emailService.sendOrderConfirmationEmail(order.emailAddress(),
-            "Order Confirmation " + order.orderId(), text);
+            "Order Confirmation " + order.orderId(), "Hi " + order.customerName() + ", ...");
 }
 ```
 
-The consumer has its **own copy** of `OrderPlacedEvent`, annotated with `@JsonIgnoreProperties(ignoreUnknown
-= true)`. The two services share only the JSON format, not a Java library. The producer can therefore add
-fields without breaking existing consumers, and each service can be built and deployed on its own.
-
-Spring Kafka commits the offsets once the records returned by a poll have been processed (the default
-`BATCH` acknowledgement mode). If the service crashes before that, the events are delivered again on restart.
-This is **at-least-once** delivery, so consumers should be idempotent: processing the same event twice must be
-harmless.
+Malformed events are logged and skipped, so a "poison pill" can't block the partition. The consumer has its
+**own copy** of `OrderPlacedEvent` with `@JsonIgnoreProperties(ignoreUnknown = true)`.
+The services share only the JSON format, so the producer can add fields without breaking consumers. Offsets
+are committed after processing, so a crash causes redelivery: delivery is **at-least-once**, and consumers
+should be idempotent.
 
 6. Try it
 ---------
@@ -184,67 +114,38 @@ cd soa-all
 docker compose up --build
 ```
 
-**a) Place an order.** Log in as `user` / `user123` at http://localhost:4203, open a store and order a pair of
-sneakers. You can also run the *Login* and *POST Save Order* requests in
-[soa-beg/test.http](https://github.com/andrapavel/soa-all/blob/main/soa-beg/test.http). The confirmation email appears in Mailpit at http://localhost:8025.
+**a) Place an order** as `user` / `user123` at http://localhost:4203 (or with
+[soa-beg/test.http](https://github.com/andrapavel/soa-all/blob/main/soa-beg/test.http)). The email appears in
+Mailpit at http://localhost:8025.
 
-**b) Look at the raw stream.** Read the topic from the beginning with the console consumer that ships with
-Kafka:
+**b) Replay the stream.** Every order so far is printed, although `email-service` already processed them:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server kafka:29092 --topic order-events --from-beginning --property print.key=true
 ```
 
-Every order placed so far is printed, as `orderId` followed by the JSON. This works even though
-`email-service` has already processed them, because reading doesn't delete. The console consumer
-creates a new consumer group of its own, which is exactly how a future "analytics" service would replay the
-history.
-
-**c) Inspect the consumer group.**
+**c) Stop the consumer and catch up.** Run `docker compose stop email-service` and place two orders. Ordering
+still works, and the consumer group now shows `LAG = 2`:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server kafka:29092 --describe --group email-service
 ```
 
-The output shows, for each partition, the committed offset, the log-end offset and the **lag**: how many
-events are not yet processed.
+After `docker compose start email-service`, both emails arrive: the consumer resumes from its committed offset.
 
-**d) Stop the consumer and catch up.** Run `docker compose stop email-service`, then place two orders. Ordering
-still works, because the producer doesn't depend on the consumer, and the `describe` command now shows
-`LAG = 2`. Run `docker compose start email-service`, and both emails arrive: the consumer resumes from its
-committed offset.
+**d) Scale out** with `docker compose up -d --scale email-service=3`: each instance owns one partition. A fourth
+would stay idle, because **the number of partitions caps a consumer group's parallelism**.
 
-**e) Scale out.** Run `docker compose up -d --scale email-service=3` and describe the group again. Each of the 3
-instances now owns one partition. A fourth instance would stay idle, because **the number of partitions is the
-maximum parallelism of a consumer group**.
+7. Limitations and summary
+--------------------------
 
-7. Limitations and next steps
------------------------------
+- **Dual write.** Saving to MySQL and sending to Kafka are separate steps, so an event can be lost. In
+  production, use the **transactional outbox** pattern (or Debezium CDC).
+- **Single broker.** Production needs at least 3 brokers, replication factor 3 and `min.insync.replicas=2`.
+- **Contract and errors.** A schema registry (Avro/Protobuf) would enforce the event contract, and a
+  `DefaultErrorHandler` with a `DeadLetterPublishingRecoverer` would move failed events to `order-events.DLT`.
 
-- **Dual write.** The order is saved to MySQL and then sent to Kafka in two separate steps. If Kafka is down
-  at that moment, the event is lost; the code only logs it. The production fix is the **transactional outbox**
-  pattern: write the event to an `outbox` table in the same database transaction, and let a relay (or
-  Debezium CDC) publish it.
-- **Single broker.** `replicas(1)` and a single-node cluster are fine for a demo. In production you'd use at
-  least 3 brokers, replication factor 3 and `min.insync.replicas=2`, so that no acknowledged event is lost.
-- **Plain JSON strings.** A schema registry with Avro or Protobuf would enforce the event contract and check
-  that changes are compatible.
-- **Error handling.** Instead of only logging a failed email, a `DefaultErrorHandler` with a
-  `DeadLetterPublishingRecoverer` can retry and then move the event to an `order-events.DLT` topic.
-
-8. Summary
-----------
-
-With one topic, one producer call and one `@KafkaListener`, `order-service` no longer depends on
-`email-service`:
-
-- It doesn't know who consumes its events.
-- It keeps working when consumers are down.
-- Consumers can be scaled up to the number of partitions.
-- New consumers can be added later and replay the history.
-
-The same project uses RabbitMQ for live notifications, where messages only matter at the moment they're sent.
-Comparing the two shows the main rule: use a **message broker** for commands and messages that are discarded
-once delivered, and **event streaming** for a durable, replayable record of what happened.
+In short: use a **message broker** (RabbitMQ, used here for live notifications) for messages discarded once
+delivered, and **event streaming** for a durable, replayable record of what happened.
